@@ -2,6 +2,7 @@ import { default as assert } from "node:assert";
 import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { JSDOM } from "jsdom";
+import { deprecatedIcons } from "../src/js/deprecated";
 
 // Note that the imported file path must be an inline string to allow for type
 // checking, so we don't use `join(TEMP_LIB_OUTPUT_DIR, …)` to deduplicate the
@@ -53,20 +54,50 @@ const wcaEventOrdering = [
   "444bf",
   "555bf",
   "333mbf",
+  "fto",
 ];
-const classNamesOrdered = wcaEventOrdering.map((eventID) => `event-${eventID}`);
-for (const className of Object.values(CubingIcons).sort()) {
+
+function validateClassName(className: string) {
   if (!className.match(/[a-zA-Z0-9-]+/)) {
     throw new Error("Unexpected class name.");
   }
-  if (!classNamesOrdered.includes(className)) {
-    classNamesOrdered.push(className);
+}
+
+const GROUP_NAMES = ["event", "unofficial", "penalty", "deprecated"] as const;
+function toGroupName(className: string): (typeof GROUP_NAMES)[number] {
+  if (deprecatedIcons[className]) {
+    return "deprecated";
+  }
+  for (const groupName of GROUP_NAMES) {
+    if (className.startsWith(`${groupName}-`)) {
+      return groupName;
+    }
+  }
+  throw new Error("Invalid group name.");
+}
+
+const classNamesOrdered: Record<(typeof GROUP_NAMES)[number], string[]> = {
+  event: wcaEventOrdering.map((eventID) => `event-${eventID}`),
+  unofficial: [],
+  penalty: [],
+  deprecated: [],
+};
+for (const className of Object.values(CubingIcons).sort()) {
+  validateClassName(className);
+  const groupNamesOrdered = classNamesOrdered[toGroupName(className)];
+  if (!groupNamesOrdered.includes(className)) {
+    groupNamesOrdered.push(className);
   }
 }
 
+const undeprecatedClassNamesOrdered: string[] = [
+  ...classNamesOrdered.event,
+  ...classNamesOrdered.unofficial,
+  ...classNamesOrdered.penalty,
+];
 const allIconsElem = mustExist(document.querySelector("#all-icons"));
 allIconsElem.textContent = "";
-for (const className of classNamesOrdered) {
+for (const className of undeprecatedClassNamesOrdered) {
   const a = allIconsElem.appendChild(document.createElement("a"));
   a.href = `#${className}`;
   const span = a.appendChild(document.createElement("span"));
@@ -80,27 +111,55 @@ for (const notice of notices) {
   notice.remove();
 }
 
-for (const prefix of ["event", "unofficial", "penalty"]) {
+function getGroupIconsList(prefix: string): Element {
   const [elem, ...extra] = document.getElementsByClassName(`group-${prefix}`);
   if (!elem || extra.length > 0) {
     throw new Error("Unexpected number of elems.");
   }
   const iconsList = mustExist(elem.querySelector("ul.icons-list"));
   iconsList.textContent = ""; // Clear all children.
+  return iconsList;
+}
 
-  for (const className of classNamesOrdered) {
-    if (className.startsWith(`${prefix}-`)) {
-      console.log(className);
-      const li = iconsList.appendChild(document.createElement("li"));
-      li.id = className;
-      const a = li.appendChild(document.createElement("a"));
-      a.href = `#${className}`;
-      const span = a.appendChild(document.createElement("span"));
-      span.classList.add("cubing-icon");
-      span.classList.add(className);
-      const codeElem = a.appendChild(document.createElement("code"));
-      codeElem.append(`cubing-icon ${className}`);
+/**
+ * Automatically adds a deprecation message depending on `className`.
+ */
+function addIconChip(iconsList: Element, className: string) {
+  console.log(className);
+  const li = iconsList.appendChild(document.createElement("li"));
+  li.id = className;
+  const a = li.appendChild(document.createElement("a"));
+  a.href = `#${className}`;
+  {
+    const div = a.appendChild(document.createElement("div"));
+    const span = div.appendChild(document.createElement("span"));
+    span.classList.add("cubing-icon");
+    span.classList.add(className);
+    const codeElem = div.appendChild(document.createElement("code"));
+    codeElem.append(`cubing-icon ${className}`);
+  }
+  const deprecation = deprecatedIcons[className];
+  if (deprecation) {
+    const div = a.appendChild(document.createElement("div"));
+    const span = div.appendChild(document.createElement("span"));
+    span.textContent = "Replaced with: ";
+    const codeElem = div.appendChild(document.createElement("code"));
+    codeElem.classList.add("replacement");
+
+    const { replacement } = deprecation;
+    if (!replacement) {
+      throw new Error(
+        "So far, we only handle deprecated icons with replacements.",
+      );
     }
+    codeElem.append(`cubing-icon ${replacement}`);
+  }
+}
+
+for (const groupName of GROUP_NAMES) {
+  const iconsList = getGroupIconsList(groupName);
+  for (const className of classNamesOrdered[groupName]) {
+    addIconChip(iconsList, className);
   }
 }
 
